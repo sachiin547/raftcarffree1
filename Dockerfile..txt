@@ -1,0 +1,23 @@
+# Base image
+FROM php:8.2-apache
+
+# Copy project files
+COPY . /var/www/html/
+
+# Set working directory
+WORKDIR /var/www/html/
+
+# Set permissions for writable files
+RUN chmod 777 users.json files.json error.log
+
+# Enable Apache mod_rewrite
+RUN a2enmod rewrite
+
+# Expose port
+EXPOSE 10000
+
+# Environment variable for Render web service
+ENV PORT=10000
+
+# Start Apache on container start
+CMD ["apache2-foreground"]

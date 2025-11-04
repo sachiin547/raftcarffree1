@@ -1,0 +1,8 @@
+{
+  "name": "minecraft/telegram-bot",
+  "description": "Telegram bot for Minecraft Mods, Addons, Textures, and Skins",
+  "require": {
+    "php": "^8.2"
+  }
+}
+

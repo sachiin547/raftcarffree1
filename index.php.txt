@@ -1,0 +1,250 @@
+<?php
+// ===========================================================
+//  Minecraft Telegram Bot - Webhook Version for Render.com
+//  Author: ChatGPT Assistant
+//  Description: A PHP Telegram bot for sharing Minecraft Mods,
+//               Addons, Texture Packs, and Skin Packs.
+// ===========================================================
+
+// =======================
+//  BOT CONFIGURATION
+// =======================
+define('BOT_TOKEN', 'Place_Your_Token_Here'); // अपना बॉट टोकन यहाँ डालें
+define('API_URL', 'https://api.telegram.org/bot' . BOT_TOKEN . '/');
+define('ADMIN_CHAT_ID', 'YOUR_ADMIN_CHAT_ID'); // अपना चैट आईडी यहाँ डालें
+define('FILES_DB', 'files.json'); // फ़ाइल डेटाबेस
+define('ERROR_LOG', 'error.log');
+define('USERS_DB', 'users.json'); // यूज़र्स डेटाबेस
+
+// =======================
+//  ERROR LOGGING FUNCTION
+// =======================
+function logError($message) {
+    $timestamp = date('Y-m-d H:i:s');
+    file_put_contents(ERROR_LOG, "[$timestamp] $message\n", FILE_APPEND);
+}
+
+// =======================
+//  LOAD FILES DATABASE
+// =======================
+function loadFiles() {
+    try {
+        if (!file_exists(FILES_DB)) {
+            $defaultData = [
+                'mods' => [],
+                'addons' => [],
+                'textures' => [],
+                'skins' => []
+            ];
+            file_put_contents(FILES_DB, json_encode($defaultData, JSON_PRETTY_PRINT));
+        }
+        return json_decode(file_get_contents(FILES_DB), true) ?: [];
+    } catch (Exception $e) {
+        logError("Load files failed: " . $e->getMessage());
+        return [];
+    }
+}
+
+// =======================
+//  LOAD USERS DATABASE
+// =======================
+function loadUsers() {
+    try {
+        if (!file_exists(USERS_DB)) {
+            $defaultData = ['users' => []];
+            file_put_contents(USERS_DB, json_encode($defaultData, JSON_PRETTY_PRINT));
+        }
+        return json_decode(file_get_contents(USERS_DB), true) ?: ['users' => []];
+    } catch (Exception $e) {
+        logError("Load users failed: " . $e->getMessage());
+        return ['users' => []];
+    }
+}
+
+// =======================
+//  SAVE USERS DATABASE
+// =======================
+function saveUsers($users) {
+    try {
+        file_put_contents(USERS_DB, json_encode($users, JSON_PRETTY_PRINT));
+    } catch (Exception $e) {
+        logError("Save users failed: " . $e->getMessage());
+    }
+}
+
+// =======================
+//  SEND TEXT MESSAGE
+// =======================
+function sendMessage($chat_id, $text, $keyboard = null) {
+    try {
+        $params = [
+            'chat_id' => $chat_id,
+            'text' => $text,
+            'parse_mode' => 'HTML'
+        ];
+
+        if ($keyboard) {
+            $params['reply_markup'] = json_encode(['inline_keyboard' => $keyboard]);
+        }
+
+        file_get_contents(API_URL . 'sendMessage?' . http_build_query($params));
+        return true;
+    } catch (Exception $e) {
+        logError("Send message failed: " . $e->getMessage());
+        return false;
+    }
+}
+
+// =======================
+//  SEND DOCUMENT (file_id)
+// =======================
+function sendDocument($chat_id, $file_id, $caption = "") {
+    try {
+        $params = [
+            'chat_id' => $chat_id,
+            'document' => $file_id,
+            'caption' => $caption
+        ];
+
+        file_get_contents(API_URL . 'sendDocument?' . http_build_query($params));
+        return true;
+    } catch (Exception $e) {
+        logError("Send document failed: " . $e->getMessage());
+        return false;
+    }
+}
+
+// =======================
+//  MAIN MENU KEYBOARD
+// =======================
+function getMainKeyboard() {
+    return [
+        [['text' => '📦 Mods', 'callback_data' => 'category_mods'], ['text' => '🧩 Addons', 'callback_data' => 'category_addons']],
+        [['text' => '🎨 Texture Packs', 'callback_data' => 'category_textures'], ['text' => '👕 Skin Packs', 'callback_data' => 'category_skins']],
+        [['text' => '❓ Help', 'callback_data' => 'help']]
+    ];
+}
+
+// =======================
+//  FILES KEYBOARD
+// =======================
+function getFilesKeyboard($category, $files) {
+    $keyboard = [];
+    if (isset($files[$category]) && !empty($files[$category])) {
+        foreach ($files[$category] as $index => $file) {
+            $keyboard[] = [['text' => $file['name'], 'callback_data' => "file_{$category}_{$index}"]];
+        }
+    } else {
+        $keyboard[] = [['text' => '😕 No files found in this category.', 'callback_data' => 'nop']];
+    }
+    $keyboard[] = [['text' => '🔙 Back to main menu', 'callback_data' => 'start']];
+    return $keyboard;
+}
+
+// =======================
+//  PROCESS USER UPDATE
+// =======================
+function processUpdate($update) {
+    $files = loadFiles();
+    $users = loadUsers();
+    $chat_id = null;
+    $user_id = null;
+    $data = null;
+
+    if (isset($update['message'])) {
+        $message = $update['message'];
+        $chat_id = $message['chat']['id'];
+        $user_id = $message['from']['id'];
+        $first_name = $message['from']['first_name'] ?? 'Unknown';
+        $text = trim($message['text'] ?? '');
+
+        // Add user to users.json if not exists
+        if (!in_array($user_id, array_column($users['users'], 'id'))) {
+            $users['users'][] = ['id' => $user_id, 'name' => $first_name, 'joined' => date('Y-m-d H:i:s')];
+            saveUsers($users);
+        }
+
+        // ADMIN FUNCTION: file_id extractor
+        if ($user_id == ADMIN_CHAT_ID && isset($message['document'])) {
+            $file_id = $message['document']['file_id'];
+            $file_name = $message['document']['file_name'];
+            $reply = "<b>File Received (Admin)</b>\n\n";
+            $reply .= "Name: <code>{$file_name}</code>\n";
+            $reply .= "File ID: <code>{$file_id}</code>\n\n";
+            $reply .= "Add this file_id to your <code>files.json</code> manually.";
+            sendMessage($chat_id, $reply);
+            return;
+        }
+
+        // USER COMMANDS
+        if (strpos($text, '/start') === 0) {
+            $msg = "👋 <b>Welcome to the Minecraft Files Bot!</b>\n\nBrowse and download Mods, Addons, Texture Packs, and Skins.";
+            sendMessage($chat_id, $msg, getMainKeyboard());
+        } elseif (strpos($text, '/help') === 0) {
+            $helpText = "<b>How to use this bot:</b>\n\n"
+                . "1️⃣ Use the menu buttons below.\n"
+                . "2️⃣ Browse categories (Mods, Addons, Textures, Skins).\n"
+                . "3️⃣ Tap any file name to download it.\n\n"
+                . "<b>Admin:</b> Send a file to get its file_id for database.";
+            sendMessage($chat_id, $helpText, getMainKeyboard());
+        } else {
+            sendMessage($chat_id, "Use the menu below to explore Minecraft files:", getMainKeyboard());
+        }
+
+    } elseif (isset($update['callback_query'])) {
+        $callback = $update['callback_query'];
+        $chat_id = $callback['message']['chat']['id'];
+        $user_id = $callback['from']['id'];
+        $data = $callback['data'];
+
+        // Stop loading spinner
+        file_get_contents(API_URL . 'answerCallbackQuery?callback_query_id=' . $callback['id']);
+
+        // Navigation actions
+        if ($data == 'start') {
+            sendMessage($chat_id, "🏠 Main Menu:", getMainKeyboard());
+        } elseif ($data == 'help') {
+            $msg = "<b>How to use this bot:</b>\n\n"
+                . "📦 Browse Mods, Addons, Textures, and Skins.\n"
+                . "📁 Select a file to download instantly.\n\n"
+                . "<b>Admin Tip:</b> Send files directly to extract file_id.";
+            sendMessage($chat_id, $msg);
+        } elseif (strpos($data, 'category_') === 0) {
+            $category = substr($data, 9);
+            $msg = "📁 <b>" . ucfirst($category) . "</b> Files:";
+            $keyboard = getFilesKeyboard($category, $files);
+            sendMessage($chat_id, $msg, $keyboard);
+        } elseif (strpos($data, 'file_') === 0) {
+            list($prefix, $category, $index) = explode('_', $data);
+            if (isset($files[$category][$index])) {
+                $file = $files[$category][$index];
+                $file_name = $file['name'];
+                $file_id_to_send = $file['file_id'];
+                $caption = "🎮 Here is your file: <b>{$file_name}</b>";
+                sendDocument($chat_id, $file_id_to_send, $caption);
+            } else {
+                sendMessage($chat_id, "❌ File not found.");
+            }
+        }
+    }
+}
+
+// =======================
+//  MAIN EXECUTION (WEBHOOK)
+// =======================
+try {
+    $update = json_decode(file_get_contents('php://input'), true);
+
+    if ($update) {
+        processUpdate($update);
+    } else {
+        // Web UI fallback (so you can see if bot is live)
+        header('Content-Type: text/html; charset=utf-8');
+        echo "<h2>Minecraft Telegram Bot is running successfully 🚀</h2>";
+        echo "<p>Use this bot on Telegram after setting the webhook:</p>";
+        echo "<code>https://api.telegram.org/botYOUR_TOKEN/setWebhook?url=https://your-render-app-url/</code>";
+    }
+} catch (Exception $e) {
+    logError("Main execution failed: " . $e->getMessage());
+}
+?>
